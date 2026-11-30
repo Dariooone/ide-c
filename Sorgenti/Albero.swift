@@ -588,7 +588,8 @@ final class PannelloFile: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
             menu.addItem(.separator())
         }
         voce("Mostra nel Finder", #selector(mostraNelFinder(_:)))
-        voce("Apri nel Terminale", #selector(apriNelTerminale(_:)))
+        voce("Apri nel terminale", #selector(apriNelTerminaleIntegrato(_:)))
+        voce("Apri nell'app Terminale", #selector(apriNelTerminale(_:)))
         if n != nil {
             menu.addItem(.separator())
             voce("Sposta nel Cestino", #selector(cestinoVoce(_:)))
@@ -708,6 +709,11 @@ final class PannelloFile: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     @objc private func mostraNelFinder(_ sender: Any?) {
         NSWorkspace.shared.activateFileViewerSelecting([nodo(sender)?.url ?? radice.url])
+    }
+
+    /// Il terminale in basso nella finestra, nella cartella cliccata.
+    @objc private func apriNelTerminaleIntegrato(_ sender: Any?) {
+        (finestra?.windowController as? FinestraController)?.apriTerminale(in: cartella(per: nodo(sender)))
     }
 
     @objc private func apriNelTerminale(_ sender: Any?) {

@@ -2,6 +2,14 @@
 
 Ogni versione ha la sua sezione `## <versione>`: `Script/crea-dmg.sh --carica` la usa come testo della release su GitHub.
 
+## 1.1
+- **Terminale vero** nel pannello in basso, come in VS Code (motore SwiftTerm): colori ANSI, cursore,
+  <kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>D</kbd>, programmi a schermo intero. L'input si scrive direttamente nella console.
+- Nuova scheda **Terminale** con la tua shell nella cartella del file (<kbd>⌘</kbd><kbd>J</kbd>); dal menu dell'albero «Apri nel terminale».
+- Gli errori del compilatore sono colorati come in CLion (riga di codice, `^` e suggerimento in verde) e restano cliccabili.
+- Impostazione «Terminale» per il carattere: di base una Nerd Font se è installata (icone di Powerlevel10k).
+- All'avvio si cancellano gli eseguibili vecchi rimasti in cache.
+
 ## 1.0
 Prima versione.
 

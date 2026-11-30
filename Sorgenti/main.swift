@@ -4,6 +4,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         try? FileManager.default.createDirectory(at: Impostazioni.cartellaProgrammi, withIntermediateDirectories: true)
         Osservatore.shared.osserva(Progetto.radice)
+        DispatchQueue.global(qos: .utility).async { AppDelegate.pulisciCache() }
+    }
+
+    /// Ogni finestra compila in ~/Library/Caches/IDE C/<UUID>/; con ⌘Q quelle cartelle restano.
+    /// All'avvio si tolgono quelle più vecchie di un giorno (solo le cartelle col nome UUID).
+    static func pulisciCache() {
+        let fm = FileManager.default
+        let cache = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("IDE C")
+        guard let voci = try? fm.contentsOfDirectory(at: cache, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let limite = Date().addingTimeInterval(-24 * 3600)
+        for u in voci where UUID(uuidString: u.lastPathComponent) != nil {
+            let data = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if data < limite { try? fm.removeItem(at: u) }
+        }
     }
 
     @objc func mostraImpostazioni(_ sender: Any?) { FinestraImpostazioni.shared.mostra() }
@@ -115,6 +129,15 @@ private func costruisciMenu(_ delegato: AppDelegate) -> NSMenu {
         voce("Nascondi i file", #selector(FinestraController.mostraNascondiFile(_:)), "S", [.command]),   // «S» maiuscola = ⇧⌘S
         {   // ⌘1 fa la stessa cosa (voce nascosta, funziona solo da tastiera)
             let v = voce("Nascondi i file", #selector(FinestraController.mostraNascondiFile(_:)), "1")
+            v.isHidden = true
+            v.allowsKeyEquivalentWhenHidden = true
+            return v
+        }(),
+        sep(),
+        voce("Console", #selector(FinestraController.mostraConsole(_:)), "C", [.command]),          // ⇧⌘C
+        voce("Terminale", #selector(FinestraController.alternaTerminale(_:)), "j"),                 // ⌘J come VS Code
+        {   // ⌃` come VS Code con la tastiera americana (voce nascosta: sulla tastiera italiana ` è ⌥9)
+            let v = voce("Terminale", #selector(FinestraController.alternaTerminale(_:)), "`", [.control])
             v.isHidden = true
             v.allowsKeyEquivalentWhenHidden = true
             return v

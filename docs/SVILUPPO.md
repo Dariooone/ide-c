@@ -1,7 +1,8 @@
 # Sviluppo
 
-IDE C è un'app nativa per macOS in Swift + AppKit. Niente Xcode e niente dipendenze:
-basta `xcode-select --install` (clang e swiftc).
+IDE C è un'app nativa per macOS in Swift + AppKit. Niente Xcode: basta `xcode-select --install` (clang e swiftc).
+L'unica libreria esterna è [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) (MIT), il motore del terminale:
+`Script/compila.sh` la scarica e la compila da solo la prima volta (vedi sotto).
 
 ## Struttura
 
@@ -28,8 +29,9 @@ CHANGELOG.md         le novità di ogni versione (diventano il testo della relea
 - `Editor.swift` — editor: colori del codice, numeri di riga, riga corrente, Tab/Invio, chiusura automatica, impostazioni
 - `Albero.swift` — albero dei file: cartelle, operazioni, trascinamento, aggiornamento automatico (FSEvents)
 - `Tema.swift` — i colori (JetBrains «Dark» della New UI e «IntelliJ Light»), seguono l'aspetto del Mac
-- `Finestra.swift` — finestra, barra in alto, colonna dei file, console, errori cliccabili
-- `Esecuzione.swift` — compila con clang ed esegue il programma in un terminale finto (pty)
+- `Finestra.swift` — finestra, barra in alto, colonna dei file, pannello in basso (schede Console e Terminale), compila ed esegui, errori cliccabili
+- `Terminale.swift` — il terminale (SwiftTerm) con i colori e il carattere del tema; i link `ide-c://riga/N/C` degli errori
+- `Esecuzione.swift` — compila con clang
 - `FinestraImpostazioni.swift` — Impostazioni (⌘,)
 - `Documento.swift` — apri/salva (salvataggio automatico, versioni, schede: li fa macOS)
 
@@ -40,7 +42,11 @@ Script/compila.sh                # solo Apple Silicon, più veloce: per provare
 Script/compila.sh --universale   # Apple Silicon + Intel
 ```
 
-Crea `~/Applications/IDE C.app`. I sorgenti vengono copiati in una cartella temporanea prima di compilare
+Crea `~/Applications/IDE C.app`.
+La prima volta scarica SwiftTerm (versione fissata in `compila.sh`, `SWIFTTERM_VERSIONE`) in
+`~/Library/Caches/IDE C/SwiftTerm-<versione>/` e lo compila come libreria statica per ogni architettura (un paio di minuti);
+poi lo riusa. Per aggiornarlo basta cambiare la versione nello script. La sua licenza va nell'app in `Contents/Resources/Licenze/`.
+I sorgenti vengono copiati in una cartella temporanea prima di compilare
 (Syncthing a volte li tocca mentre `swiftc` li legge).
 
 ## Pubblicare una versione

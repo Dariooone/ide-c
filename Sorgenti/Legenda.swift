@@ -3,9 +3,11 @@ import AppKit
 /// Tasti dell'app mostrati in fondo alla legenda.
 let TASTI: [([String], String)] = [
     (["⌘", "B"], "Compila e mostra gli errori"),
-    (["⌘", "R"], "Compila ed esegui nella console"),
+    (["⌘", "R"], "Compila ed esegui nella console (l'input si scrive lì)"),
     (["⌘", "."], "Ferma il programma"),
     (["⌘", "D"], "Fine input (EOF, come Ctrl+D)"),
+    (["⌘", "J"], "Apre il terminale (di nuovo: torna all'editor)"),
+    (["⇧", "⌘", "C"], "Torna alla console del programma"),
     (["⌘", "/"], "Commenta o scommenta le righe"),
     (["Tab"], "Inserisce la scorciatoia o passa al punto successivo"),
     (["⇧", "Tab"], "Toglie il rientro (anche su più righe)"),

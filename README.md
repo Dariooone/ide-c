@@ -14,7 +14,7 @@ Scrivi `main`, premi <kbd>Tab</kbd> e il programma è già impostato. Premi <kbd
 
 <br>
 
-<img src="docs/immagini/copertina.png" alt="La finestra di IDE C: il codice in alto, la console con l'input in verde in basso">
+<img src="docs/immagini/copertina.png" alt="La finestra di IDE C: il codice in alto, la console con il programma in esecuzione in basso">
 
 </div>
 
@@ -28,8 +28,10 @@ IDE C non completa niente e non segnala errori mentre scrivi. Ti risparmia solo 
 
 - **69 scorciatoie** in 8 gruppi: inizio del programma, `printf`, `scanf`, array, `if`/`for`/`while`, funzioni, `struct`, `malloc`, file.
   Dopo <kbd>Tab</kbd> il cursore salta da un punto da riempire al successivo.
-- **Compila ed esegui** con un tasto. Il programma gira nella console in basso e puoi rispondere agli `scanf`;
-  quello che scrivi compare in verde.
+- **Compila ed esegui** con un tasto. Il programma gira nella console in basso, che è un **terminale vero**
+  come quello di VS Code: rispondi agli `scanf` scrivendo lì, funzionano i colori, <kbd>Ctrl</kbd>+<kbd>C</kbd> e <kbd>Ctrl</kbd>+<kbd>D</kbd>.
+- **Terminale integrato** (<kbd>⌘</kbd><kbd>J</kbd>): la tua shell (zsh, con il tuo prompt) nella cartella del file,
+  accanto alla console. Se usi Powerlevel10k sceglie da solo la Nerd Font per le icone.
 - **Errori cliccabili**: clic sull'errore e vai alla riga, segnata in rosso accanto al numero.
 - **Messaggi in italiano** quando il programma si blocca, per esempio con un *segmentation fault*.
 - **Albero dei file** a sinistra: cartelle, nuovo file, rinomina, sposta trascinando, Cestino.
@@ -75,8 +77,10 @@ Scrivi la parola e premi <kbd>Tab</kbd>. <kbd>⌘</kbd><kbd>K</kbd> apre la lege
 | <kbd>⌘</kbd><kbd>.</kbd> | ferma il programma | | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd> | sceglie la cartella del progetto |
 | <kbd>⌘</kbd><kbd>D</kbd> | fine input (EOF) | | <kbd>⌘</kbd><kbd>/</kbd> | commenta le righe |
 | <kbd>⌘</kbd><kbd>K</kbd> | legenda delle scorciatoie | | <kbd>⌘</kbd><kbd>,</kbd> | impostazioni |
+| <kbd>⌘</kbd><kbd>J</kbd> | apre il terminale (di nuovo: torna all'editor) | | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> | torna alla console |
 
 ## Per chi vuole modificarla
 
-IDE C è scritta in Swift con AppKit, senza dipendenze e senza Xcode.
+IDE C è scritta in Swift con AppKit, senza Xcode. L'unica libreria esterna è
+[SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) di Miguel de Icaza (licenza MIT), il motore del terminale.
 Come si costruisce, come è organizzato il codice e come si pubblica una versione: [docs/SVILUPPO.md](docs/SVILUPPO.md).

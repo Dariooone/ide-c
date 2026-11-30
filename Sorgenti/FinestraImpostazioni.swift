@@ -8,6 +8,7 @@ final class FinestraImpostazioni: NSWindowController, NSWindowDelegate {
     private let aspetto = NSSegmentedControl(labels: Aspetto.allCases.map(\.nome), trackingMode: .selectOne,
                                              target: nil, action: nil)
     private let carattere = NSPopUpButton()
+    private let carattereTerminale = NSPopUpButton()
     private let dimensione = NSStepper()
     private let dimensioneTesto = NSTextField(labelWithString: "")
     private let chiusura = NSButton(checkboxWithTitle: "Chiudi da solo ( ) [ ] { } \" \" ' ' e /* */", target: nil, action: nil)
@@ -78,6 +79,14 @@ final class FinestraImpostazioni: NSWindowController, NSWindowDelegate {
         dimensione.target = self
         dimensione.action = #selector(cambiaDimensione(_:))
         dimensioneTesto.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        for nome in Impostazioni.caratteriTerminale {
+            carattereTerminale.addItem(withTitle: nome)
+            if nome != Impostazioni.comeEditor, let f = NSFontManager.shared.font(withFamily: nome, traits: [], weight: 5, size: 13) {
+                carattereTerminale.lastItem?.attributedTitle = NSAttributedString(string: nome, attributes: [.font: f])
+            }
+        }
+        carattereTerminale.target = self
+        carattereTerminale.action = #selector(cambiaCarattereTerminale(_:))
         let rigaDimensione = NSStackView(views: [dimensioneTesto, dimensione])
         rigaDimensione.spacing = 6
 
@@ -111,6 +120,8 @@ final class FinestraImpostazioni: NSWindowController, NSWindowDelegate {
             [etichetta("Carattere:"), carattere],
             [etichetta("Dimensione:"), rigaDimensione],
             [etichetta("Anteprima:"), anteprima],
+            [etichetta("Terminale:"), carattereTerminale],
+            [NSGridCell.emptyContentView, nota("Le «Nerd Font» (es. MesloLGS NF) mostrano le icone dei prompt come Powerlevel10k.")],
             [etichetta("Scrittura:"), chiusura],
             [separatore()],
             [etichetta("Standard del C:"), standard],
@@ -149,6 +160,7 @@ final class FinestraImpostazioni: NSWindowController, NSWindowDelegate {
     @objc private func aggiorna() {
         aspetto.selectedSegment = Impostazioni.aspetto.rawValue
         carattere.selectItem(withTitle: Impostazioni.carattere)
+        carattereTerminale.selectItem(withTitle: Impostazioni.carattereTerminale)
         dimensione.doubleValue = Double(Impostazioni.dimensione)
         dimensioneTesto.stringValue = "\(Int(Impostazioni.dimensione)) pt"
         anteprima.font = Tema.mono(Impostazioni.dimensione)
@@ -168,6 +180,10 @@ final class FinestraImpostazioni: NSWindowController, NSWindowDelegate {
 
     @objc private func cambiaCarattere(_ p: NSPopUpButton) {
         if let t = p.titleOfSelectedItem { Impostazioni.carattere = t }
+    }
+
+    @objc private func cambiaCarattereTerminale(_ p: NSPopUpButton) {
+        if let t = p.titleOfSelectedItem { Impostazioni.carattereTerminale = t }
     }
 
     @objc private func cambiaDimensione(_ s: NSStepper) {

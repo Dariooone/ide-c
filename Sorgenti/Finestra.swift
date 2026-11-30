@@ -45,10 +45,14 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
     private let colorazione = Colorazione()
     private let scrollEditor = NSScrollView()
     private let numeri: NumeriRiga
-    private let console: NSTextView
-    private let scrollConsole: NSScrollView
-    private let ingresso = NSTextField()
-    private let prompt = NSTextField(labelWithString: "›")
+    /// Pannello in basso, come in VS Code: «Console» (dove girano i programmi) e «Terminale» (la shell).
+    /// Tutte e due sono terminali veri.
+    private let console = VistaTerminale(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
+    private let shell = VistaTerminale(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
+    private let schedaConsole = SchedaPannello("Console", simbolo: "play.rectangle")
+    private let schedaTerminale = SchedaPannello("Terminale", simbolo: "terminal")
+    private let bottonePulisci = NSButton()
+    private var shellAvviata = false
     private let stato = NSTextField(labelWithString: "")
     private let simbolo = NSImageView()
     private let pannelloFile = PannelloFile(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
@@ -57,7 +61,9 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
     private var voceFile: NSSplitViewItem!
     private let destra = Divisore()
     private var fileVisibili: Bool { !(voceFile?.isCollapsed ?? false) }
-    private var esecuzione: Esecuzione?
+    /// C'è un programma in esecuzione nella console; `fermato` = l'hai fermato tu (⌘.).
+    private var inEsecuzione = false
+    private var fermato = false
     private let cache: URL
 
     init(documento: Documento) {
@@ -73,9 +79,6 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
         lm.addTextContainer(tc)
         editor = EditorC(frame: NSRect(x: 0, y: 0, width: 800, height: 500), textContainer: tc)
         numeri = NumeriRiga(scrollView: scrollEditor, editor: editor)
-
-        scrollConsole = NSTextView.scrollableTextView()
-        console = scrollConsole.documentView as! NSTextView
 
         let finestra = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
                                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -98,7 +101,8 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
     required init?(coder: NSCoder) { fatalError("non usato") }
 
     deinit {
-        esecuzione?.ferma()
+        console.terminate()
+        shell.terminate()
         try? FileManager.default.removeItem(at: cache)
     }
 
@@ -152,105 +156,93 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
     }
 
     private func preparaConsole() {
-        console.isEditable = false
-        console.isSelectable = true
-        console.isRichText = true
-        console.textContainerInset = NSSize(width: 10, height: 8)
-        console.backgroundColor = Tema.editor
-        console.selectedTextAttributes = [.backgroundColor: Tema.selezione]
-        console.linkTextAttributes = [.cursor: NSCursor.pointingHand, .underlineStyle: NSUnderlineStyle.single.rawValue]
-        console.delegate = self
-        scrollConsole.borderType = .noBorder
-        scrollConsole.backgroundColor = Tema.editor
+        console.suRiga = { [weak self] n, c in self?.vaiAllaRiga(n, colonna: c) }
+        console.suFine = { [weak self] st in self?.finitoProgramma(st) }
+        shell.suFine = { [weak self] _ in
+            self?.shell.scrivi("\n\u{1b}[2mTerminale chiuso. Premi Invio per aprirne un altro.\u{1b}[0m\n")
+            self?.shell.aspettaInvioPerRipartire()
+        }
+        shell.suRiavvio = { [weak self] in self?.avviaShell() }
+        console.scrivi("\u{1b}[2mQui compaiono gli errori e girano i tuoi programmi (⌘R). Scrivi l'input direttamente qui.\u{1b}[0m\n")
 
-        ingresso.isBordered = false
-        ingresso.isBezeled = false
-        ingresso.drawsBackground = false
-        ingresso.focusRingType = .none
-        ingresso.textColor = Tema.input
-        ingresso.target = self
-        ingresso.action = #selector(inviaIngresso(_:))
-        ingresso.lineBreakMode = .byTruncatingTail
-        prompt.textColor = Tema.input
+        schedaConsole.target = self
+        schedaConsole.action = #selector(mostraConsole(_:))
+        schedaConsole.toolTip = "Dove girano i programmi (⌘R)"
+        schedaTerminale.target = self
+        schedaTerminale.action = #selector(mostraTerminale(_:))
+        schedaTerminale.toolTip = "Una shell nella cartella del file (⌘J)"
+        schedaConsole.selezionata = true
+
+        bottonePulisci.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Pulisci")
+        bottonePulisci.symbolConfiguration = .init(pointSize: 12, weight: .regular)
+        bottonePulisci.isBordered = false
+        bottonePulisci.contentTintColor = Tema.tenue
+        bottonePulisci.toolTip = "Pulisci"
+        bottonePulisci.target = self
+        bottonePulisci.action = #selector(pulisciPannello(_:))
+
         stato.textColor = Tema.tenue
         stato.lineBreakMode = .byTruncatingTail
         stato.wantsLayer = true
+        stato.font = .systemFont(ofSize: 12, weight: .medium)
+        stato.setContentCompressionResistancePriority(.init(200), for: .horizontal)
         simbolo.symbolConfiguration = .init(pointSize: 13, weight: .semibold)
         simbolo.image = NSImage(systemSymbolName: IconaStato.pronto.simbolo, accessibilityDescription: nil)
         simbolo.isHidden = true          // compare solo quando compili o esegui
         simbolo.contentTintColor = Tema.tenue
-        applicaFontConsole()
     }
 
     private func preparaFinestra(_ finestra: NSWindow) {
-        // pannello in basso: stato, console, riga dell'input
+        // pannello in basso: schede Console / Terminale, stato, cestino; sotto il terminale scelto
         let pannello = Sfondo(Tema.pannello)
-        let rigaIngresso = Sfondo(Tema.editor)
-        let linea1 = Linea(), linea2 = Linea()
-        for v in [prompt, ingresso] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            rigaIngresso.addSubview(v)
-        }
-        let iconaConsole = NSImageView(image: NSImage(systemSymbolName: "terminal", accessibilityDescription: "Console")!)
-        iconaConsole.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
-        iconaConsole.contentTintColor = Tema.tenue
-        let titoloConsole = NSTextField(labelWithString: "Console")
-        titoloConsole.font = .systemFont(ofSize: 12, weight: .semibold)
-        titoloConsole.textColor = Tema.testoPannello
-        titoloConsole.setContentHuggingPriority(.required, for: .horizontal)
-        titoloConsole.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let linea = Linea()
         let divisorio = Linea()
-        for v in [iconaConsole, titoloConsole, divisorio, stato] as [NSView] {
+        let corpo = Sfondo(Tema.editor)
+        for v in [schedaConsole, schedaTerminale, divisorio, simbolo, stato, bottonePulisci, linea, corpo] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             pannello.addSubview(v)
         }
+        for t in [console, shell] {
+            t.translatesAutoresizingMaskIntoConstraints = false
+            corpo.addSubview(t)
+            NSLayoutConstraint.activate([
+                t.topAnchor.constraint(equalTo: corpo.topAnchor, constant: 6),
+                t.leadingAnchor.constraint(equalTo: corpo.leadingAnchor, constant: 10),
+                t.trailingAnchor.constraint(equalTo: corpo.trailingAnchor, constant: -4),
+                t.bottomAnchor.constraint(equalTo: corpo.bottomAnchor, constant: -4),
+            ])
+        }
+        shell.isHidden = true
         NSLayoutConstraint.activate([
-            iconaConsole.leadingAnchor.constraint(equalTo: pannello.leadingAnchor, constant: 12),
-            iconaConsole.centerYAnchor.constraint(equalTo: stato.centerYAnchor),
-            iconaConsole.widthAnchor.constraint(equalToConstant: 16),
-            iconaConsole.heightAnchor.constraint(equalToConstant: 16),
-            titoloConsole.leadingAnchor.constraint(equalTo: iconaConsole.trailingAnchor, constant: 6),
-            titoloConsole.centerYAnchor.constraint(equalTo: stato.centerYAnchor),
-            divisorio.leadingAnchor.constraint(equalTo: titoloConsole.trailingAnchor, constant: 12),
-            divisorio.centerYAnchor.constraint(equalTo: stato.centerYAnchor),
+            schedaConsole.topAnchor.constraint(equalTo: pannello.topAnchor),
+            schedaConsole.leadingAnchor.constraint(equalTo: pannello.leadingAnchor, constant: 8),
+            schedaConsole.heightAnchor.constraint(equalToConstant: 32),
+            schedaTerminale.topAnchor.constraint(equalTo: pannello.topAnchor),
+            schedaTerminale.leadingAnchor.constraint(equalTo: schedaConsole.trailingAnchor, constant: 2),
+            schedaTerminale.heightAnchor.constraint(equalToConstant: 32),
+            divisorio.leadingAnchor.constraint(equalTo: schedaTerminale.trailingAnchor, constant: 10),
+            divisorio.centerYAnchor.constraint(equalTo: schedaConsole.centerYAnchor),
             divisorio.widthAnchor.constraint(equalToConstant: 1),
             divisorio.heightAnchor.constraint(equalToConstant: 14),
-        ])
-        for v in [simbolo, linea1, scrollConsole, linea2, rigaIngresso] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            pannello.addSubview(v)
-        }
-        prompt.setContentHuggingPriority(.required, for: .horizontal)
-        NSLayoutConstraint.activate([
-            stato.topAnchor.constraint(equalTo: pannello.topAnchor, constant: 7),
             simbolo.leadingAnchor.constraint(equalTo: divisorio.trailingAnchor, constant: 12),
-            simbolo.centerYAnchor.constraint(equalTo: stato.centerYAnchor),
+            simbolo.centerYAnchor.constraint(equalTo: schedaConsole.centerYAnchor),
             simbolo.widthAnchor.constraint(equalToConstant: 16),
             simbolo.heightAnchor.constraint(equalToConstant: 16),
             stato.leadingAnchor.constraint(equalTo: simbolo.trailingAnchor, constant: 7),
-            stato.trailingAnchor.constraint(equalTo: pannello.trailingAnchor, constant: -12),
-            linea1.topAnchor.constraint(equalTo: stato.bottomAnchor, constant: 7),
-            linea1.leadingAnchor.constraint(equalTo: pannello.leadingAnchor),
-            linea1.trailingAnchor.constraint(equalTo: pannello.trailingAnchor),
-            linea1.heightAnchor.constraint(equalToConstant: 1),
-            scrollConsole.topAnchor.constraint(equalTo: linea1.bottomAnchor),
-            scrollConsole.leadingAnchor.constraint(equalTo: pannello.leadingAnchor),
-            scrollConsole.trailingAnchor.constraint(equalTo: pannello.trailingAnchor),
-            scrollConsole.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            linea2.topAnchor.constraint(equalTo: scrollConsole.bottomAnchor),
-            linea2.leadingAnchor.constraint(equalTo: pannello.leadingAnchor),
-            linea2.trailingAnchor.constraint(equalTo: pannello.trailingAnchor),
-            linea2.heightAnchor.constraint(equalToConstant: 1),
-            rigaIngresso.topAnchor.constraint(equalTo: linea2.bottomAnchor),
-            rigaIngresso.leadingAnchor.constraint(equalTo: pannello.leadingAnchor),
-            rigaIngresso.trailingAnchor.constraint(equalTo: pannello.trailingAnchor),
-            rigaIngresso.bottomAnchor.constraint(equalTo: pannello.bottomAnchor),
-            rigaIngresso.heightAnchor.constraint(equalToConstant: 30),
-            prompt.leadingAnchor.constraint(equalTo: rigaIngresso.leadingAnchor, constant: 12),
-            prompt.centerYAnchor.constraint(equalTo: rigaIngresso.centerYAnchor),
-            ingresso.leadingAnchor.constraint(equalTo: prompt.trailingAnchor, constant: 6),
-            ingresso.trailingAnchor.constraint(equalTo: rigaIngresso.trailingAnchor, constant: -12),
-            ingresso.centerYAnchor.constraint(equalTo: rigaIngresso.centerYAnchor),
+            stato.centerYAnchor.constraint(equalTo: schedaConsole.centerYAnchor),
+            stato.trailingAnchor.constraint(lessThanOrEqualTo: bottonePulisci.leadingAnchor, constant: -10),
+            bottonePulisci.trailingAnchor.constraint(equalTo: pannello.trailingAnchor, constant: -12),
+            bottonePulisci.centerYAnchor.constraint(equalTo: schedaConsole.centerYAnchor),
+            bottonePulisci.widthAnchor.constraint(equalToConstant: 20),
+            bottonePulisci.heightAnchor.constraint(equalToConstant: 20),
+            linea.topAnchor.constraint(equalTo: schedaConsole.bottomAnchor),
+            linea.leadingAnchor.constraint(equalTo: pannello.leadingAnchor),
+            linea.trailingAnchor.constraint(equalTo: pannello.trailingAnchor),
+            linea.heightAnchor.constraint(equalToConstant: 1),
+            corpo.topAnchor.constraint(equalTo: linea.bottomAnchor),
+            corpo.leadingAnchor.constraint(equalTo: pannello.leadingAnchor),
+            corpo.trailingAnchor.constraint(equalTo: pannello.trailingAnchor),
+            corpo.bottomAnchor.constraint(equalTo: pannello.bottomAnchor),
             pannello.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
             scrollEditor.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
             scrollEditor.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
@@ -332,21 +324,8 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
         if let ts = editor.textStorage { colorazione.colora(ts) }
     }
 
-    private var fontConsole: NSFont { Tema.mono(max(9, Impostazioni.dimensione - 1)) }
-
-    private func applicaFontConsole() {
-        console.font = fontConsole
-        ingresso.font = fontConsole
-        prompt.font = Tema.mono(max(9, Impostazioni.dimensione - 1), peso: .semibold)
-        ingresso.placeholderAttributedString = NSAttributedString(
-            string: "Input del programma: scrivi qui e premi Invio",
-            attributes: [.font: fontConsole, .foregroundColor: Tema.numeriRiga])
-        stato.font = .systemFont(ofSize: 12, weight: .medium)
-    }
-
     @objc private func applicaFont() {
         applicaFontEditor()
-        applicaFontConsole()
         numeri.aggiorna()
     }
 
@@ -422,7 +401,8 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
     }
 
     func windowWillClose(_ notification: Notification) {
-        esecuzione?.ferma()
+        console.terminate()
+        shell.terminate()
     }
 
     // MARK: - Barra in alto
@@ -469,7 +449,7 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
 
     private func valida(_ azione: Selector?) -> Bool {
         switch azione {
-        case #selector(ferma(_:)), #selector(fineInput(_:)): return esecuzione != nil
+        case #selector(ferma(_:)), #selector(fineInput(_:)): return inEsecuzione
         default: return true
         }
     }
@@ -478,8 +458,18 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
 
     @objc func compila(_ sender: Any?) { avvia(eseguire: false) }
     @objc func esegui(_ sender: Any?) { avvia(eseguire: true) }
-    @objc func ferma(_ sender: Any?) { esecuzione?.ferma() }
-    @objc func fineInput(_ sender: Any?) { esecuzione?.fineInput() }
+
+    @objc func ferma(_ sender: Any?) {
+        guard inEsecuzione else { return }
+        fermato = true
+        console.terminate()
+    }
+
+    /// Come Ctrl+D nel Terminale: il programma legge EOF.
+    @objc func fineInput(_ sender: Any?) {
+        guard inEsecuzione else { return }
+        console.manda("\u{04}")
+    }
 
     private func avvia(eseguire: Bool) {
         guard let doc = document as? Documento else { return }
@@ -490,14 +480,16 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
             return
         }
         if doc.fileURL != nil, doc.isDocumentEdited { doc.save(nil) }
-        esecuzione?.ferma()
-        esecuzione = nil
-        window?.toolbar?.validateVisibleItems()
+        if inEsecuzione {
+            fermato = true
+            console.terminate()
+        }
+        mostraScheda(console)
 
         let cartella = doc.fileURL?.deletingLastPathComponent() ?? Impostazioni.cartellaProgrammi
         let testo = editor.string
         let cache = self.cache
-        console.textStorage?.setAttributedString(NSAttributedString())
+        console.pulisci()
         impostaStato("Compilo \(nome)…", colore: Tema.tenue, icona: .compila)
 
         DispatchQueue.global(qos: .userInitiated).async {
@@ -511,32 +503,59 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
     private static let rigaClang = try! NSRegularExpression(
         pattern: #"^[^:\n]+:(\d+):(\d+): (fatal error|error|warning|note):"#)
 
+    /// Codici ANSI per colorare il testo nel terminale.
+    private enum ANSI {
+        static let fine = "\u{1b}[0m", tenue = "\u{1b}[2m", grassetto = "\u{1b}[1m"
+        static let rosso = "\u{1b}[31m", verde = "\u{1b}[32m", giallo = "\u{1b}[33m", blu = "\u{1b}[34m"
+        /// Link cliccabile (OSC 8) verso una riga del file.
+        static func link(riga: Int, colonna: Int, _ testo: String) -> String {
+            "\u{1b}]8;;ide-c://riga/\(riga)/\(colonna)\u{1b}\\" + testo + "\u{1b}]8;;\u{1b}\\"
+        }
+    }
+
     private func finitaCompilazione(_ r: RisultatoCompilazione, nome: String, cartella: URL, eseguire: Bool) {
         var errori = 0, avvisi = 0
         var segni: [Int: Bool] = [:]
+        var uscita = ""
         for riga in r.uscita.components(separatedBy: "\n") where !riga.isEmpty {
             let ns = riga as NSString
-            var attr: [NSAttributedString.Key: Any] = [.font: fontConsole, .foregroundColor: Tema.tenue]
             if let m = FinestraController.rigaClang.firstMatch(in: riga, range: NSRange(location: 0, length: ns.length)),
                let n = Int(ns.substring(with: m.range(at: 1))) {
+                let c = Int(ns.substring(with: m.range(at: 2))) ?? 1
+                let colore: String
                 switch ns.substring(with: m.range(at: 3)) {
                 case "warning":
                     avvisi += 1
                     if segni[n] == nil { segni[n] = false }
-                    attr[.foregroundColor] = Tema.avviso
+                    colore = ANSI.giallo
                 case "note":
-                    attr[.foregroundColor] = Tema.tenue
+                    colore = ANSI.tenue
                 default:
                     errori += 1
                     segni[n] = true
-                    attr[.foregroundColor] = Tema.errore
+                    colore = ANSI.grassetto + ANSI.rosso
                 }
-                attr[.link] = "riga:\(n):\(ns.substring(with: m.range(at: 2)))"
+                uscita += colore + ANSI.link(riga: n, colonna: c, riga) + ANSI.fine + "\n"
+            } else if let barra = riga.firstIndex(of: "|"),
+                      riga[..<barra].allSatisfy({ $0 == " " || $0.isNumber }) {
+                // clang cita il codice così:  «  4 |     int x = 3»  e sotto  «    |             ^»
+                let numero = riga[..<barra].trimmingCharacters(in: .whitespaces)
+                let resto = String(riga[riga.index(after: barra)...])
+                let gutter = ANSI.tenue + String(riga[...barra]) + ANSI.fine
+                if numero.isEmpty {
+                    uscita += gutter + ANSI.verde + ANSI.grassetto + resto + ANSI.fine + "\n"   // ^~~~ e il suggerimento
+                } else {
+                    uscita += gutter + resto + "\n"                                           // la riga di codice citata
+                }
+            } else if riga.trimmingCharacters(in: .whitespaces).allSatisfy({ "^~ ".contains($0) }) {
+                uscita += ANSI.verde + ANSI.grassetto + riga + ANSI.fine + "\n"
             } else if riga.hasPrefix(" ") {
-                attr[.foregroundColor] = Tema.testo
+                uscita += riga + "\n"
+            } else {
+                uscita += ANSI.tenue + riga + ANSI.fine + "\n"
             }
-            scriviConsole(riga + "\n", attr)
         }
+        console.scrivi(uscita)
         numeri.segni = segni
 
         if !r.ok {
@@ -548,6 +567,7 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
         }
         let avvisiTesto = avvisi > 0 ? " (\(avvisi) \(avvisi == 1 ? "avviso" : "avvisi"))" : ""
         guard eseguire else {
+            if avvisi == 0 { console.scrivi(ANSI.verde + "Compilato senza errori." + ANSI.fine + "\n") }
             impostaStato("Compilato" + avvisiTesto, colore: avvisi > 0 ? Tema.avviso : Tema.bene,
                          icona: avvisi > 0 ? .avviso : .ok)
             return
@@ -556,70 +576,117 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
     }
 
     private func lancia(_ eseguibile: URL, nome: String, cartella: URL, avvisi: String) {
-        if console.textStorage?.length ?? 0 > 0 { scriviConsole("\n", [:]) }
-        scriviConsole("▶︎ \(nome)\n", [.foregroundColor: Tema.tenue])
-        let e = Esecuzione()
-        e.suUscita = { [weak self] t in self?.scriviConsole(t, [.foregroundColor: Tema.testo]) }
-        e.suFine = { [weak self, weak e] motivo, codice, fermato in
-            guard let self = self else { return }
-            let messaggio: String
-            var colore = Tema.tenue
-            var coloreStato = Tema.bene
-            if fermato {
-                messaggio = "Processo fermato"
-                coloreStato = Tema.tenue
-            } else if motivo == .uncaughtSignal {
-                colore = Tema.errore
-                coloreStato = Tema.errore
-                switch codice {
-                case SIGSEGV, SIGBUS: messaggio = "Il programma si è bloccato: accesso a memoria non valida (segmentation fault)"
-                case SIGFPE: messaggio = "Il programma si è bloccato: errore di calcolo (divisione per zero?)"
-                case SIGABRT: messaggio = "Il programma si è interrotto (abort)"
-                default: messaggio = "Il programma si è bloccato (segnale \(codice))"
-                }
-            } else {
-                messaggio = "Processo terminato con codice di uscita \(codice)"
-                if codice != 0 { coloreStato = Tema.avviso }
+        if avvisi.isEmpty { console.pulisci() } else { console.scrivi("\n") }
+        console.scrivi(ANSI.tenue + "▶︎ " + nome + ANSI.fine + "\n")
+        fermato = false
+        inEsecuzione = true
+        console.avvia(eseguibile.path, nomeProcesso: (nome as NSString).deletingPathExtension, cartella: cartella.path)
+        impostaStato("In esecuzione" + avvisi + ": scrivi l'input direttamente nella console. ⌘. per fermare.",
+                     colore: Tema.infoBlu, icona: .esegue)
+        window?.toolbar?.validateVisibleItems()
+        window?.makeFirstResponder(console)
+    }
+
+    private func finitoProgramma(_ st: Int32?) {
+        guard inEsecuzione else { return }
+        inEsecuzione = false
+        let messaggio: String
+        var coloreStato = Tema.bene
+        var icona = IconaStato.ok
+        var ansi = ANSI.tenue
+        switch (fermato, FineProcesso(st)) {
+        case (true, _):
+            messaggio = "Processo fermato"
+            coloreStato = Tema.tenue
+            icona = .fermo
+        case (_, .segnale(SIGINT)):
+            messaggio = "Processo interrotto (Ctrl+C)"
+            coloreStato = Tema.tenue
+            icona = .fermo
+        case (_, .segnale(let s)):
+            switch s {
+            case SIGSEGV, SIGBUS: messaggio = "Il programma si è bloccato: accesso a memoria non valida (segmentation fault)"
+            case SIGFPE: messaggio = "Il programma si è bloccato: errore di calcolo (divisione per zero?)"
+            case SIGABRT: messaggio = "Il programma si è interrotto (abort)"
+            case SIGILL, SIGTRAP: messaggio = "Il programma si è bloccato: istruzione non valida"
+            default: messaggio = "Il programma si è bloccato (segnale \(s))"
             }
-            self.scriviConsole("\n" + messaggio + "\n", [.foregroundColor: colore])
-            let icona: IconaStato = fermato ? .fermo : (motivo == .uncaughtSignal ? .errore : (codice != 0 ? .avviso : .ok))
-            self.impostaStato(messaggio, colore: coloreStato, icona: icona)
-            if self.esecuzione === e { self.esecuzione = nil }
-            self.window?.toolbar?.validateVisibleItems()
+            coloreStato = Tema.errore
+            icona = .errore
+            ansi = ANSI.rosso
+        case (_, .uscito(let c)):
+            messaggio = "Processo terminato con codice di uscita \(c)"
+            if c != 0 { coloreStato = Tema.avviso; icona = .avviso; ansi = ANSI.giallo }
+        case (_, .sconosciuto):
+            messaggio = "Il programma non è partito"
+            coloreStato = Tema.errore
+            icona = .errore
+            ansi = ANSI.rosso
         }
-        do {
-            try e.avvia(eseguibile, cartella: cartella)
-            esecuzione = e
-            impostaStato("In esecuzione" + avvisi + "… scrivi l'input qui sotto. ⌘. per fermare.", colore: Tema.infoBlu, icona: .esegue)
-            window?.toolbar?.validateVisibleItems()
-            window?.makeFirstResponder(ingresso)
-        } catch {
-            impostaStato(error.localizedDescription, colore: Tema.errore, icona: .errore)
+        fermato = false
+        console.scrivi(ANSI.fine + "\n" + ansi + messaggio + ANSI.fine + "\n")
+        impostaStato(messaggio, colore: coloreStato, icona: icona)
+        window?.toolbar?.validateVisibleItems()
+    }
+
+    // MARK: - Pannello in basso
+
+    @objc func mostraConsole(_ sender: Any?) { mostraScheda(console, fuoco: true) }
+
+    /// Apre la scheda Terminale (la shell parte la prima volta, nella cartella del file).
+    @objc func mostraTerminale(_ sender: Any?) {
+        if !shellAvviata { avviaShell() }
+        mostraScheda(shell, fuoco: true)
+    }
+
+    /// ⌘J (o ⌃`): come in VS Code, porta al terminale; se ci sei già, torna all'editor.
+    @objc func alternaTerminale(_ sender: Any?) {
+        if !shell.isHidden, window?.firstResponder === shell {
+            window?.makeFirstResponder(editor)
+        } else {
+            mostraTerminale(nil)
         }
     }
 
-    @objc private func inviaIngresso(_ sender: NSTextField) {
-        guard let e = esecuzione else {
-            if !sender.stringValue.isEmpty { NSSound.beep() }
-            return
+    /// Apre il terminale in una cartella (dal menu dell'albero dei file).
+    func apriTerminale(in cartella: URL) {
+        if !shellAvviata {
+            avviaShell(in: cartella)
+        } else {
+            shell.manda("cd " + virgolette(cartella.path) + "\r")
         }
-        scriviConsole(sender.stringValue + "\n", [.foregroundColor: Tema.input])
-        e.scrivi(sender.stringValue + "\n")
-        sender.stringValue = ""
+        mostraScheda(shell, fuoco: true)
     }
 
-    // MARK: - Console
+    private func virgolette(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
-    private func scriviConsole(_ testo: String, _ attr: [NSAttributedString.Key: Any]) {
-        guard let ts = console.textStorage else { return }
-        var a = attr
-        if a[.font] == nil { a[.font] = fontConsole }
-        if a[.foregroundColor] == nil { a[.foregroundColor] = Tema.testo }
-        ts.append(NSAttributedString(string: testo, attributes: a))
-        let massimo = 300_000
-        if ts.length > massimo { ts.deleteCharacters(in: NSRange(location: 0, length: ts.length - massimo)) }
-        console.scrollToEndOfDocument(nil)
+    private func avviaShell(in cartella: URL? = nil) {
+        let doc = document as? Documento
+        let dove = cartella ?? doc?.fileURL?.deletingLastPathComponent() ?? Progetto.radice
+        let percorso = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        shellAvviata = true
+        // «-zsh»: shell di login, carica PATH e impostazioni come il Terminale di macOS
+        shell.avvia(percorso, nomeProcesso: "-" + (percorso as NSString).lastPathComponent, cartella: dove.path)
     }
+
+    private func mostraScheda(_ t: VistaTerminale, fuoco: Bool = false) {
+        console.isHidden = t !== console
+        shell.isHidden = t !== shell
+        schedaConsole.selezionata = t === console
+        schedaTerminale.selezionata = t === shell
+        if fuoco { window?.makeFirstResponder(t) }
+    }
+
+    @objc func pulisciPannello(_ sender: Any?) {
+        if shell.isHidden {
+            console.pulisci()
+        } else {
+            shell.pulisci()
+            if shell.inCorso { shell.manda("\u{0c}") }   // Ctrl+L: la shell ridisegna il prompt
+        }
+    }
+
+    // MARK: - Stato
 
     private func impostaStato(_ testo: String, colore: NSColor, icona: IconaStato) {
         // il testo cambia con una breve dissolvenza
@@ -629,6 +696,7 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
         stato.layer?.add(dissolvenza, forKey: "testo")
         stato.stringValue = testo
         stato.textColor = colore
+        stato.toolTip = testo
         simbolo.isHidden = false
 
         // l'icona si trasforma; pulsa mentre lavora, rimbalza quando ha finito
@@ -647,14 +715,6 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
         }
     }
 
-    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-        guard textView === console, let s = link as? String, s.hasPrefix("riga:") else { return false }
-        let parti = s.split(separator: ":")
-        guard parti.count >= 2, let n = Int(parti[1]) else { return false }
-        vaiAllaRiga(n, colonna: parti.count > 2 ? Int(parti[2]) ?? 1 : 1)
-        return true
-    }
-
     private func vaiAllaRiga(_ n: Int, colonna: Int) {
         let ns = editor.string as NSString
         var riga = 1, i = 0
@@ -668,5 +728,46 @@ final class FinestraController: NSWindowController, NSWindowDelegate, NSToolbarD
         editor.setSelectedRange(NSRange(location: cursore, length: 0))
         editor.scrollRangeToVisible(lr)
         if lr.length > 0 { editor.showFindIndicator(for: lr) }
+    }
+}
+
+/// Scheda del pannello in basso («Console», «Terminale»): icona e nome, sottolineata quando è quella aperta.
+final class SchedaPannello: NSButton {
+    var selezionata = false { didSet { aggiorna() } }
+    private let nome: String
+
+    init(_ nome: String, simbolo: String) {
+        self.nome = nome
+        super.init(frame: .zero)
+        isBordered = false
+        image = NSImage(systemSymbolName: simbolo, accessibilityDescription: nome)
+        symbolConfiguration = .init(pointSize: 11, weight: .semibold)
+        imagePosition = .imageLeading
+        imageHugsTitle = true
+        setButtonType(.momentaryChange)
+        aggiorna()
+    }
+
+    required init?(coder: NSCoder) { fatalError("non usato") }
+
+    override var intrinsicContentSize: NSSize {
+        let s = super.intrinsicContentSize
+        return NSSize(width: s.width + 20, height: 32)
+    }
+
+    private func aggiorna() {
+        let colore = selezionata ? Tema.testoPannello : Tema.tenue
+        attributedTitle = NSAttributedString(string: " " + nome, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: colore])
+        contentTintColor = colore
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard selezionata else { return }
+        Tema.lampo.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 8, y: isFlipped ? bounds.maxY - 2 : 0, width: bounds.width - 16, height: 2),
+                     xRadius: 1, yRadius: 1).fill()
     }
 }

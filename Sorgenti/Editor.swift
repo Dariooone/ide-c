@@ -62,6 +62,33 @@ enum Impostazioni {
         }
     }
 
+    /// Carattere del terminale. Le «Nerd Font» (MesloLGS NF, JetBrainsMono Nerd Font…) hanno le icone
+    /// dei prompt come Powerlevel10k: se ce n'è una installata si usa quella, altrimenti lo stesso dell'editor.
+    static let comeEditor = "Come l'editor"
+    static var caratteriTerminale: [String] {
+        let nerd = NSFontManager.shared.availableFontFamilies.filter {
+            $0.hasSuffix(" NF") || $0.contains(" NF ") || $0.contains("Nerd Font")
+        }
+        return [comeEditor] + nerd.sorted()
+    }
+    static var carattereTerminale: String {
+        get {
+            let elenco = caratteriTerminale
+            if let c = UserDefaults.standard.string(forKey: "carattereTerminale"), elenco.contains(c) { return c }
+            return elenco.first { $0 == "MesloLGS NF" } ?? elenco.dropFirst().first ?? comeEditor
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "carattereTerminale")
+            NotificationCenter.default.post(name: .dimensioneTesto, object: nil)
+        }
+    }
+    static func fontTerminale(_ dimensione: CGFloat) -> NSFont {
+        let nome = carattereTerminale
+        if nome != comeEditor,
+           let f = NSFontManager.shared.font(withFamily: nome, traits: [], weight: 5, size: dimensione) { return f }
+        return Tema.mono(dimensione)
+    }
+
     /// Standard del C passato a clang (-std=…).
     static let standard: [(String, String)] = [("C89 / ANSI", "c89"), ("C99", "c99"), ("C11", "c11"), ("C17", "c17")]
     static var standardC: String {
